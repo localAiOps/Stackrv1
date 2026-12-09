@@ -1,3 +1,4 @@
+Import os
 dirs = [
     "app/src/main/java/com/builttoearn/stackr",
     "app/src/main/res/drawable",
@@ -11,7 +12,7 @@ dirs = [
     "app/src/main/res/mipmap-xxxhdpi",
     "app/src/main/res/mipmap-anydpi-v26",
 ]
-
+for d in dirs:
    os.makedirs(d, exist_ok=True)
 
 files = {}
