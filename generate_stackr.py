@@ -60,8 +60,8 @@ android {
         applicationId = "com.builttoearn.stackr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.3.6-perfect-flow"
+        versionCode = 12
+        versionName = "2.3.7-uber-fix"
     }
 
     signingConfigs {
@@ -162,6 +162,7 @@ files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf
 files["app/src/main/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
     android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
     android:accessibilityFeedbackType="feedbackSpoken"
     android:notificationTimeout="150"
@@ -3247,24 +3248,25 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
         val now = System.currentTimeMillis()
         if (now - lastTraverseTimeMs < 500L) return
         lastTraverseTimeMs = now
-        val root = rootInActiveWindow ?: return
+        val roots = deliveryWindowRoots()
+        if (roots.isEmpty()) return
         val collectedText = StringBuilder()
         var hasAcceptButton = false
         var isStopCompletionScreen = false
 
         fun traverse(node: AccessibilityNodeInfo?) {
             if (node == null) return
-            val txt = node.text?.toString()?.trim()
+            val txt = node.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: node.contentDescription?.toString()?.trim()
               if (!txt.isNullOrEmpty()) {
                 collectedText.append(txt).append(" ")
                 val lower = txt.lowercase(Locale.US)
-                if (lower == "accept" || lower == "accept order" || lower == "accept delivery") hasAcceptButton = true
+                if (lower == "match" || lower.startsWith("accept")) hasAcceptButton = true
                 if (lower.contains("confirm pickup") || lower.contains("complete delivery") || lower.contains("dropoff complete")) isStopCompletionScreen = true
             }
             for (i in 0 until node.childCount) traverse(node.getChild(i))
         }
 
-        traverse(root)
+        roots.forEach { traverse(it) }
         val fullText = collectedText.toString().trim()
 
         if (hasAcceptButton && fullText.contains("$") && !RouteStackEngine.isPaused) {
@@ -3292,7 +3294,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
 
             val executeAccept: (() -> Unit)? = if (result.verdict == "STACK" && result.autoAccept) {
                 {
-                    val freshAcceptNode = findAcceptNode(rootInActiveWindow)
+                    val freshAcceptNode = findAcceptNodeInDeliveryWindows()
                     if (clickNodeOrParent(freshAcceptNode)) {
                         RouteStackEngine.commitPendingCandidate(result.orderId)
                         RouteStackEngine.recordAccept(result.platform)
@@ -3316,7 +3318,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
             // tap does nothing for them.
             val pillTapAccept: (() -> Unit)? = if (result.mode == "ANCHOR" || result.mode == "ON-CORRIDOR") {
                 {
-                    val freshAcceptNode = findAcceptNode(rootInActiveWindow)
+                    val freshAcceptNode = findAcceptNodeInDeliveryWindows()
                     if (clickNodeOrParent(freshAcceptNode)) {
                         RouteStackEngine.commitPendingCandidate(result.orderId)
                         RouteStackEngine.recordAccept(result.platform)
@@ -3347,10 +3349,31 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
         }
     }
 
+    private fun deliveryWindowRoots(): List<AccessibilityNodeInfo> {
+        val pkgs = setOf("com.doordash.driverapp", "com.grubhub.driver", "com.ubercab.driver")
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            for (w in windows) {
+                val r = w.root ?: continue
+                if (r.packageName?.toString() in pkgs) roots.add(r)
+            }
+        } catch (_: Exception) {}
+        if (roots.isEmpty()) rootInActiveWindow?.let { roots.add(it) }
+        return roots
+    }
+
+    private fun findAcceptNodeInDeliveryWindows(): AccessibilityNodeInfo? {
+        for (r in deliveryWindowRoots()) {
+            val found = findAcceptNode(r)
+            if (found != null) return found
+        }
+        return null
+    }
+
     private fun findAcceptNode(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (root == null) return null
-        val txt = root.text?.toString()?.trim()?.lowercase(Locale.US)
-        if (txt == "accept" || txt == "accept order" || txt == "accept delivery") return root
+        val txt = (root.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: root.contentDescription?.toString()?.trim())?.lowercase(Locale.US)
+        if (txt == "match" || txt?.startsWith("accept") == true) return root
         for (i in 0 until root.childCount) {
             val found = findAcceptNode(root.getChild(i))
             if (found != null) return found
