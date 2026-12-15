@@ -60,8 +60,8 @@ android {
         applicationId = "com.builttoearn.stackr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.3.8-uber-diagnose"
+        versionCode = 14
+        versionName = "2.3.9-test-card-timeout"
     }
 
     signingConfigs {
@@ -2885,7 +2885,7 @@ object StackrOverlayManager {
     // confirm button and its timeout are gone — see CHANGES.md.
     // onConfirmAutoAccept is still the timed add-on auto-accept;
     // onCancelAutoAccept records a decline.
-    fun showVerdictFlash(context: Context, result: EvaluationResult, onConfirmAutoAccept: (() -> Unit)? = null, onPillTapAccept: (() -> Unit)? = null, onCancelAutoAccept: (() -> Unit)? = null) {
+    fun showVerdictFlash(context: Context, result: EvaluationResult, onConfirmAutoAccept: (() -> Unit)? = null, onPillTapAccept: (() -> Unit)? = null, onCancelAutoAccept: (() -> Unit)? = null, flashTimeoutMs: Long = 30000L) {
         if (!isOverlayEnabled || !Settings.canDrawOverlays(context)) return
         if (rootView == null) show(context)
 
@@ -3054,7 +3054,11 @@ object StackrOverlayManager {
                 // held, but never lingers forever if the offer
                 // screen goes away. No decline is recorded on
                 // this timeout — doing nothing is not a skip.
-                scheduleCollapse(30000L)
+                // Real offers keep the full 30s (he may accept in
+                // the host app first, then tap here); the test
+                // ping passes a short timeout so a fake card
+                // never sits on screen for half a minute.
+                scheduleCollapse(flashTimeoutMs)
             } else {
                 flashActionRow.visibility = View.GONE
                 acceptAction = if (onPillTapAccept != null) {
@@ -4066,7 +4070,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val res = RouteStackEngine.evaluateStructuredOffer("DoorDash", 22.50, 11.2, 22.0, "Short North", "Westerville", 14.0, 42.0)
                 StackrEvents.postLog("[SIM 1: ${res.verdict}] ${res.reason}")
                 localTts?.speak(res.ttsSpeech, TextToSpeech.QUEUE_FLUSH, null, "SIM")
-                StackrOverlayManager.showVerdictFlash(this, res, onConfirmAutoAccept = {
+                StackrOverlayManager.showVerdictFlash(this, res, flashTimeoutMs = 8000L, onConfirmAutoAccept = {
                     RouteStackEngine.commitPendingCandidate(res.orderId)
                     runOnUiThread { refreshUi() }
                 }, onPillTapAccept = {
@@ -4082,7 +4086,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val res = RouteStackEngine.evaluateStructuredOffer("GrubHub", 8.50, 7.4, 16.0, "Clintonville", "Westerville", 15.0, 38.0)
                 StackrEvents.postLog("[SIM 2: ${res.verdict}] ${res.reason}")
                 localTts?.speak(res.ttsSpeech, TextToSpeech.QUEUE_FLUSH, null, "SIM")
-                StackrOverlayManager.showVerdictFlash(this, res, onConfirmAutoAccept = {
+                StackrOverlayManager.showVerdictFlash(this, res, flashTimeoutMs = 8000L, onConfirmAutoAccept = {
                     RouteStackEngine.commitPendingCandidate(res.orderId)
                     runOnUiThread { refreshUi() }
                 }, onPillTapAccept = {
@@ -4095,7 +4099,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val res = RouteStackEngine.evaluateStructuredOffer("UberEats", 11.00, 9.0, 19.0, "Hilliard", "Grove City", 15.0, 35.0)
                 StackrEvents.postLog("[SIM 3: ${res.verdict}] ${res.reason}")
                 localTts?.speak(res.ttsSpeech, TextToSpeech.QUEUE_FLUSH, null, "SIM")
-                StackrOverlayManager.showVerdictFlash(this, res, null)
+                StackrOverlayManager.showVerdictFlash(this, res, flashTimeoutMs = 8000L)
             }
             4 -> {
                 // SIM 4: Flex pre-block stack — Lockbourne block starts in 2h;
@@ -4110,7 +4114,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val res = RouteStackEngine.evaluateStructuredOffer("DoorDash", 12.00, 6.0, 15.0, "Short North", "Lockbourne", 14.0, 38.0)
                 StackrEvents.postLog("[SIM 4: ${res.verdict}] ${res.reason}")
                 localTts?.speak(res.ttsSpeech, TextToSpeech.QUEUE_FLUSH, null, "SIM")
-                StackrOverlayManager.showVerdictFlash(this, res, onConfirmAutoAccept = {
+                StackrOverlayManager.showVerdictFlash(this, res, flashTimeoutMs = 8000L, onConfirmAutoAccept = {
                     RouteStackEngine.commitPendingCandidate(res.orderId)
                     runOnUiThread { refreshUi() }
                 }, onPillTapAccept = {
