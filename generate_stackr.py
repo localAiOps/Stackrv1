@@ -60,8 +60,8 @@ android {
         applicationId = "com.builttoearn.stackr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.3.7-uber-fix"
+        versionCode = 13
+        versionName = "2.3.8-uber-diagnose"
     }
 
     signingConfigs {
@@ -162,7 +162,7 @@ files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf
 files["app/src/main/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
     android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
     android:accessibilityFeedbackType="feedbackSpoken"
     android:notificationTimeout="150"
@@ -3186,6 +3186,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
     private var lastSpokenTimeMs = 0L
     private var lastDeclineKey = ""
     private var lastCompletionTimeMs = 0L
+    private var lastUberDiagTimeMs = 0L
 
     companion object {
         var isRunning = false
@@ -3256,11 +3257,12 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
 
         fun traverse(node: AccessibilityNodeInfo?) {
             if (node == null) return
-            val txt = node.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: node.contentDescription?.toString()?.trim()
-              if (!txt.isNullOrEmpty()) {
+            val txt = listOfNotNull(node.text?.toString()?.trim(), node.contentDescription?.toString()?.trim())
+                .filter { it.isNotEmpty() }.distinct().joinToString(" ")
+              if (txt.isNotEmpty()) {
                 collectedText.append(txt).append(" ")
                 val lower = txt.lowercase(Locale.US)
-                if (lower == "match" || lower.startsWith("accept")) hasAcceptButton = true
+                if (Regex("\\b(accept|match)\\b").containsMatchIn(lower)) hasAcceptButton = true
                 if (lower.contains("confirm pickup") || lower.contains("complete delivery") || lower.contains("dropoff complete")) isStopCompletionScreen = true
             }
             for (i in 0 until node.childCount) traverse(node.getChild(i))
@@ -3269,6 +3271,10 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
         roots.forEach { traverse(it) }
         val fullText = collectedText.toString().trim()
 
+        if (pkg == "com.ubercab.driver" && !(hasAcceptButton && fullText.contains("$")) && (now - lastUberDiagTimeMs) > 10_000L && fullText.isNotEmpty()) {
+            lastUberDiagTimeMs = now
+            StackrEvents.postLog("[UBER-DIAG] accept=" + hasAcceptButton + " dollar=" + fullText.contains("$") + " text=" + fullText.take(160))
+        }
         if (hasAcceptButton && fullText.contains("$") && !RouteStackEngine.isPaused) {
             val hash = fullText.hashCode()
             if (hash == lastEvaluatedHash && (now - lastEvaluatedTimeMs) < 12_000L) return
@@ -3372,8 +3378,9 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
 
     private fun findAcceptNode(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (root == null) return null
-        val txt = (root.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: root.contentDescription?.toString()?.trim())?.lowercase(Locale.US)
-        if (txt == "match" || txt?.startsWith("accept") == true) return root
+        val txt = listOfNotNull(root.text?.toString()?.trim(), root.contentDescription?.toString()?.trim())
+            .joinToString(" ").lowercase(Locale.US)
+        if (Regex("\\b(accept|match)\\b").containsMatchIn(txt)) return root
         for (i in 0 until root.childCount) {
             val found = findAcceptNode(root.getChild(i))
             if (found != null) return found
