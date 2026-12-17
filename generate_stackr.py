@@ -60,8 +60,8 @@ android {
         applicationId = "com.builttoearn.stackr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3.9-test-card-timeout"
+        versionCode = 15
+        versionName = "2.3.10-uber-offer-gate"
     }
 
     signingConfigs {
@@ -1047,7 +1047,7 @@ files["app/src/main/res/layout/activity_main.xml"] = '''<?xml version="1.0" enco
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:gravity="center"
-            android:text="STACKR v2.3.6 • perfect-flow • Local AI Ops"
+            android:text="STACKR v2.3.10 • perfect-flow • Local AI Ops"
             android:textColor="#7A8AA5"
             android:textSize="11sp" />
     </LinearLayout>
@@ -3256,6 +3256,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
         val roots = deliveryWindowRoots()
         if (roots.isEmpty()) return
         val collectedText = StringBuilder()
+        val clickableLabels = mutableListOf<String>()
         var hasAcceptButton = false
         var isStopCompletionScreen = false
 
@@ -3269,23 +3270,38 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
                 if (Regex("\\b(accept|match)\\b").containsMatchIn(lower)) hasAcceptButton = true
                 if (lower.contains("confirm pickup") || lower.contains("complete delivery") || lower.contains("dropoff complete")) isStopCompletionScreen = true
             }
+            if (node.isClickable) {
+                val label = listOfNotNull(txt.takeIf { it.isNotEmpty() }, node.viewIdResourceName?.substringAfterLast('/'))
+                    .filter { it.isNotEmpty() }.distinct().joinToString(":")
+                if (label.isNotEmpty() && clickableLabels.size < 12) clickableLabels.add(label.take(48))
+            }
             for (i in 0 until node.childCount) traverse(node.getChild(i))
         }
 
         roots.forEach { traverse(it) }
         val fullText = collectedText.toString().trim()
+        // v2.3.10: Dec 16 UBER-DIAG proved Uber exposes window text
+        // with NO accept/match node, so the old accept+dollar gate
+        // never graded Uber. Uber gets its own gate: a payout amount
+        // sitting next to minutes/miles. Menu item prices are stripped
+        // first so a combo meal is never graded as the payout.
+        val isUber = pkg == "com.ubercab.driver"
+        val offerText = if (isUber) Regex("\\$\\s*\\d+(?:\\.\\d{1,2})?\\s*(?:ea|each)\\b").replace(fullText, " ") else fullText
+        val uberPayoutPattern = Regex("\\$\\s*\\d+(?:\\.\\d{1,2})?\\b[^$]{0,24}?\\b\\d+(?:\\.\\d+)?\\s*(?:min|mins|mi|miles?)\\b", RegexOption.IGNORE_CASE)
+        val uberOfferGate = isUber && offerText.contains("$") && uberPayoutPattern.containsMatchIn(offerText)
+        val offerGate = (hasAcceptButton && offerText.contains("$")) || uberOfferGate
 
-        if (pkg == "com.ubercab.driver" && !(hasAcceptButton && fullText.contains("$")) && (now - lastUberDiagTimeMs) > 10_000L && fullText.isNotEmpty()) {
+        if (isUber && !offerGate && (now - lastUberDiagTimeMs) > 10_000L && fullText.isNotEmpty()) {
             lastUberDiagTimeMs = now
-            StackrEvents.postLog("[UBER-DIAG] accept=" + hasAcceptButton + " dollar=" + fullText.contains("$") + " text=" + fullText.take(160))
+            StackrEvents.postLog("[UBER-DIAG] accept=" + hasAcceptButton + " dollar=" + fullText.contains("$") + " click=[" + clickableLabels.joinToString("|") + "] text=" + fullText.take(200))
         }
-        if (hasAcceptButton && fullText.contains("$") && !RouteStackEngine.isPaused) {
-            val hash = fullText.hashCode()
+        if (offerGate && !RouteStackEngine.isPaused) {
+            val hash = offerText.hashCode()
             if (hash == lastEvaluatedHash && (now - lastEvaluatedTimeMs) < 12_000L) return
             lastEvaluatedHash = hash
             lastEvaluatedTimeMs = now
 
-            val result = RouteStackEngine.evaluateRawScreenText(fullText, pkg, now) ?: return
+            val result = RouteStackEngine.evaluateRawScreenText(offerText, pkg, now) ?: return
             StackrEvents.postLog("[${result.verdict}] ${result.reason}")
             val spokenKey = "${result.verdict}|${result.payout}|${result.reason}"
             if (spokenKey != lastSpokenKey || (now - lastSpokenTimeMs) > 60_000L) {
