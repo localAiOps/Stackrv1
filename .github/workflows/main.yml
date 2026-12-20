@@ -8,6 +8,7 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -16,7 +17,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
 
       - name: Generate Full STACKR v2 Android Project
         run: python3 generate_stackr.py
@@ -30,24 +30,63 @@ jobs:
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: Setup Gradle 8.7
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" || \
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle 8.13
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
+
+      - name: Build debug flavors for pull requests
+        if: github.event_name == 'pull_request'
+        run: gradle assemblePlayDebug assembleSideloadDebug --no-daemon --stacktrace
+
+      - name: Upload Play debug APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: STACKR-Play-Debug-APK
+          path: app/build/outputs/apk/play/debug/app-play-debug.apk
+
+      - name: Upload Sideload debug APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: STACKR-Sideload-Debug-APK
+          path: app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
 
       - name: Decode release keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > app/release.keystore
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 is not set; release artifacts will be unsigned."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
 
-      - name: Build Release APK
+      - name: Build Play App Bundle and Sideload Release APK
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: gradle bundlePlayRelease assembleSideloadRelease --no-daemon --stacktrace
 
-      - name: Upload STACKR APK Artifact
+      - name: Upload Play Store App Bundle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: STACKR-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
-    
+          name: STACKR-Play-Release-AAB
+          path: app/build/outputs/bundle/playRelease/app-play-release.aab
+
+      - name: Upload Sideload Release APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: STACKR-Sideload-Release-APK
+          path: app/build/outputs/apk/sideload/release/*.apk

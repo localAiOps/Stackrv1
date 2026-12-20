@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>STACKR Privacy Policy</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0 auto;
+      max-width: 760px;
+      padding: 32px 20px 64px;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      background: #070A11;
+      color: #E8EEF8;
+      line-height: 1.55;
+    }
+    h1, h2 { color: #19C37D; }
+    a { color: #19C37D; }
+    .muted { color: #9FB0C8; }
+  </style>
+</head>
+<body>
+  <h1>STACKR Privacy Policy</h1>
+  <p class="muted">Effective date: December 20, 2026 · App: STACKR (<code>com.builttoearn.stackr</code>) · Developer: Local AI Ops</p>
+  <p>STACKR is a driver co-pilot for DoorDash, Grubhub, and Uber Eats. This policy describes what the app reads, where that data lives, and what it never does.</p>
+
+  <h2>Data stays on the device</h2>
+  <p>STACKR does <strong>not</strong> operate a backend, analytics pipeline, advertising SDK, or cloud account. Location, mileage, trip history, offer grades, Flex block details, home pin, and settings stay in on-device storage. Nothing is transmitted to Local AI Ops or any other server.</p>
+  <p>The Play Store build and the sideload build both follow this on-device rule.</p>
+
+  <h2>What STACKR accesses</h2>
+  <h3>Accessibility (offer cards)</h3>
+  <p>When you enable the STACKR accessibility service, the app reads on-screen text from the DoorDash Dasher, Grubhub for Drivers, and Uber Driver apps only. It uses that text to grade pay per mile, pay per hour, corridor fit, and late-delivery risk, then shows a floating HUD.</p>
+  <ul>
+    <li><strong>Play Store build:</strong> advisory only. STACKR never taps, accepts, or declines offers.</li>
+    <li><strong>Sideload build:</strong> can tap Accept on stacked add-on offers when you turn Auto-Accept on. Your first order is never auto-accepted, and add-on auto-accept has a 3-second cancel window.</li>
+  </ul>
+  <p>STACKR does not read passwords, messages, contacts, or other apps.</p>
+
+  <h3>Location and mileage</h3>
+  <p>STACKR uses precise location while you are delivering so it can count driven miles and detect arrival at a stop. Location is collected by a visible foreground service with an ongoing notification. STACKR does <strong>not</strong> request background location permission.</p>
+
+  <h3>Overlay</h3>
+  <p>The floating HUD uses the “display over other apps” permission so grades remain visible over navigation and delivery apps.</p>
+
+  <h3>Notifications</h3>
+  <p>On Android 13 and later, STACKR asks for notification permission so the mileage foreground service can show its ongoing notice.</p>
+
+  <h2>What STACKR does not collect</h2>
+  <ul>
+    <li>No account, email, or phone number</li>
+    <li>No payment card data</li>
+    <li>No advertising ID use</li>
+    <li>No sale or sharing of personal data</li>
+    <li>No off-device transmission of location, mileage, trips, or offer text</li>
+  </ul>
+  <p>Opening Navigate launches Google Maps or Waze with a maps URL. That handoff is handled by those apps under their own policies.</p>
+
+  <h2>Data retention and deletion</h2>
+  <p>Trip and settings data remain on the phone until you clear app storage or uninstall STACKR. Because backup is disabled, uninstalling removes the local data.</p>
+
+  <h2>Children</h2>
+  <p>STACKR is intended for adult delivery drivers and is not directed at children.</p>
+
+  <h2>Contact</h2>
+  <p>Questions: open an issue on <a href="https://github.com/localAiOps/Stackrv1">github.com/localAiOps/Stackrv1</a>.</p>
+</body>
+</html>
