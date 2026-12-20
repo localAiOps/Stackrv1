@@ -12,6 +12,10 @@ dirs = [
     "app/src/main/res/mipmap-xxhdpi",
     "app/src/main/res/mipmap-xxxhdpi",
     "app/src/main/res/mipmap-anydpi-v26",
+    "app/src/play/res/values",
+    "app/src/play/res/xml",
+    "app/src/sideload/res/values",
+    "app/src/sideload/res/xml",
 ]
 for d in dirs:
    os.makedirs(d, exist_ok=True)
@@ -37,8 +41,8 @@ include(":app")
 '''
 
 files["build.gradle.kts"] = '''plugins {
-    id("com.android.application") version "8.5.2" apply false
-    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+    id("com.android.application") version "8.13.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
 }
 '''
 
@@ -54,33 +58,56 @@ files["app/build.gradle.kts"] = '''plugins {
 
 android {
     namespace = "com.builttoearn.stackr"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.builttoearn.stackr"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 15
-        versionName = "2.3.10-uber-offer-gate"
+        targetSdk = 36
+        versionCode = 16
+        versionName = "2.4.0"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "PLAY_ADVISORY_ONLY", "true")
+        }
+        create("sideload") {
+            dimension = "distribution"
+            buildConfigField("boolean", "PLAY_ADVISORY_ONLY", "false")
+        }
     }
 
     signingConfigs {
         create("release") {
-            storeFile = file("release.keystore")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("KEY_ALIAS") ?: ""
-            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            val keystore = file("release.keystore")
+            if (keystore.exists()) {
+                storeFile = keystore
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            val keystore = file("release.keystore")
+            if (keystore.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
     compileOptions {
@@ -89,6 +116,9 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    buildFeatures {
+        buildConfig = true
     }
 }
 
@@ -102,17 +132,42 @@ dependencies {
 }
 '''
 
-files["app/proguard-rules.pro"] = '-keep class com.builttoearn.stackr.** { *; }\n'
+files["app/proguard-rules.pro"] = '''# Manifest-registered components. AGP already keeps these, but the
+# explicit rules survive library consumer-rule drift.
+-keep class com.builttoearn.stackr.MainActivity { *; }
+-keep class com.builttoearn.stackr.MapActivity { *; }
+-keep class com.builttoearn.stackr.StackrAccessibilityService { *; }
+-keep class com.builttoearn.stackr.MileageService { *; }
+
+# Flavor flag read from Kotlin at runtime.
+-keep class com.builttoearn.stackr.BuildConfig { *; }
+
+# Overlay inflation and HUD view binding.
+-keepclassmembers class com.builttoearn.stackr.StackrOverlayManager { *; }
+
+# Play Services Location (FusedLocationProviderClient).
+-keep class com.google.android.gms.location.** { *; }
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.gms.common.**
+
+# Kotlin coroutines used by StackrEvents / lifecycleScope.
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod, RuntimeVisibleAnnotations
+'''
 
 files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
         <package android:name="com.waze" />
         <package android:name="com.google.android.apps.maps" />
@@ -121,8 +176,8 @@ files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf
         <package android:name="com.ubercab.driver" />
     </queries>
     <application
-        android:allowBackup="true"
-        android:label="STACKR Agent"
+        android:allowBackup="false"
+        android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
@@ -130,6 +185,7 @@ files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:windowSoftInputMode="adjustResize"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -139,6 +195,7 @@ files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf
         <activity
             android:name=".MapActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:screenOrientation="portrait" />
         <service
             android:name=".StackrAccessibilityService"
@@ -167,14 +224,51 @@ files["app/src/main/res/xml/accessibility_service_config.xml"] = '''<?xml versio
     android:accessibilityFeedbackType="feedbackSpoken"
     android:notificationTimeout="150"
     android:canRetrieveWindowContent="true"
-    android:canPerformGestures="true"
+    android:description="@string/accessibility_service_description" />
+'''
+
+files["app/src/play/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
+    android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
+    android:accessibilityFeedbackType="feedbackSpoken"
+    android:notificationTimeout="150"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description" />
+'''
+
+files["app/src/sideload/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
+    android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
+    android:accessibilityFeedbackType="feedbackSpoken"
+    android:notificationTimeout="150"
+    android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description" />
 '''
 
 files["app/src/main/res/values/strings.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">STACKR Agent</string>
-    <string name="accessibility_service_description">Reads incoming DoorDash, GrubHub, and Uber Eats offer cards, displays the floating Co-Pilot HUD overlay, evaluates live corridor stacking across three apps at once and SLA deadlines, guards your acceptance rate, auto-accepts profitable stacked offers, tracks real driven miles, routes all remaining stops in Google Maps, and speaks arrival and route updates.</string>
+    <string name="app_name">STACKR</string>
+    <string name="accessibility_service_description">Reads incoming DoorDash, GrubHub, and Uber Eats offer cards on this device, displays the floating Co-Pilot HUD overlay, evaluates live corridor stacking, tracks driven miles while a visible mileage notification is showing, and speaks route updates. Offer, mileage, and trip data stay on this phone.</string>
+    <string name="privacy_policy_url">https://localaiops.github.io/Stackrv1/privacy.html</string>
+    <string name="privacy_policy_label">Privacy policy</string>
+</resources>
+'''
+
+files["app/src/play/res/values/strings.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">STACKR</string>
+    <string name="accessibility_service_description">Reads DoorDash, GrubHub, and Uber Eats offer cards so STACKR can grade pay per mile and per hour on this device and show a floating HUD. This Play Store build never taps, accepts, or declines offers. Offer text is parsed locally and is not uploaded. Mileage uses on-device location while a visible tracking notification is showing.</string>
+</resources>
+'''
+
+files["app/src/sideload/res/values/strings.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">STACKR Sideload</string>
+    <string name="accessibility_service_description">Reads incoming DoorDash, GrubHub, and Uber Eats offer cards, displays the floating Co-Pilot HUD overlay, evaluates live corridor stacking across three apps at once and SLA deadlines, guards your acceptance rate, and can auto-accept profitable stacked add-on offers when you turn Auto-Accept on. Tracks real driven miles, routes remaining stops in Google Maps, and speaks arrival and route updates. Offer, mileage, and trip data stay on this phone.</string>
 </resources>
 '''
 
@@ -390,9 +484,11 @@ files["app/src/main/res/layout/overlay_hud.xml"] = '''<?xml version="1.0" encodi
 
 files["app/src/main/res/layout/activity_main.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#070A11"
+    android:clipToPadding="false"
     android:padding="16dp">
     <LinearLayout
         android:layout_width="match_parent"
@@ -1043,11 +1139,22 @@ files["app/src/main/res/layout/activity_main.xml"] = '''<?xml version="1.0" enco
             android:textColor="#FFFFFF"
             android:textStyle="bold" />
         <TextView
+            android:id="@+id/privacyPolicyLink"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:gravity="center"
-            android:text="STACKR v2.3.10 • perfect-flow • Local AI Ops"
+            android:text="@string/privacy_policy_label"
+            android:textColor="#19C37D"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/versionFooter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:text="STACKR v2.4.0 • Local AI Ops"
             android:textColor="#7A8AA5"
             android:textSize="11sp" />
     </LinearLayout>
@@ -1060,9 +1167,11 @@ files["app/src/main/res/layout/activity_map.xml"] = '''<?xml version="1.0" encod
      Settings. No hamburger menu. Navigation opens Google Maps
      (no Maps SDK in the app — the map panel shows the route). -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#070A11"
+    android:clipToPadding="false"
     android:padding="16dp">
     <LinearLayout
         android:layout_width="match_parent"
@@ -1125,6 +1234,7 @@ files["app/src/main/res/layout/activity_map.xml"] = '''<?xml version="1.0" encod
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:id="@+id/mapOfferHint"
                 android:text="Tap NAVIGATE to open the route in Google Maps. Offers appear as a pill over the map — tap it to accept, hold it to skip."
                 android:textColor="#9FB0C8"
                 android:textSize="11.5sp"
@@ -1581,7 +1691,7 @@ object RouteStackEngine {
         return if (navApp == "Waze") navUrlForStop(activeWaypoints.first()) else navUrlForRemainingStops()
     }
 
-    var autoAcceptEnabled = true
+    var autoAcceptEnabled = !BuildConfig.PLAY_ADVISORY_ONLY
     var autoLaunchWaze = true
     var deadheadMode = false
     var isRouteActive = false
@@ -2460,7 +2570,7 @@ object RouteStackEngine {
         val margPerMile = payout / marginalMiles
         val margPerHour = payout / (marginalMins / 60.0)
         val passesStack = margPerMile >= marginalMinPerMile && margPerHour >= marginalMinPerHour
-        val autoAccept = passesStack && autoAcceptEnabled
+        val autoAccept = passesStack && autoAcceptEnabled && !BuildConfig.PLAY_ADVISORY_ONLY
         val nextStop = bestSeq.first()
 
         // v2.3.6: stage the candidate whether it passes the
@@ -2734,7 +2844,9 @@ object StackrOverlayManager {
                     // is pinned here — no dragging.
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                     x = 0
-                    y = 32
+                    val statusBarId = appCtx.resources.getIdentifier("status_bar_height", "dimen", "android")
+                    val statusBar = if (statusBarId > 0) appCtx.resources.getDimensionPixelSize(statusBarId) else 32
+                    y = statusBar + 8
                 }
 
                 setupTouchAndDrag(appCtx, view, wm, params)
@@ -2810,9 +2922,13 @@ object StackrOverlayManager {
                             refreshPill()
                             onUserInteractionCallback?.invoke("STACKR live — grading offers")
                         } else if (elapsed >= 450L) {
-                            RouteStackEngine.autoAcceptEnabled = !RouteStackEngine.autoAcceptEnabled
-                            refreshPill()
-                            onUserInteractionCallback?.invoke(if (RouteStackEngine.autoAcceptEnabled) "Auto-Accept enabled" else "Co-Pilot mode")
+                            if (BuildConfig.PLAY_ADVISORY_ONLY) {
+                                onUserInteractionCallback?.invoke("Play build is advisory-only — accept offers in the delivery app")
+                            } else {
+                                RouteStackEngine.autoAcceptEnabled = !RouteStackEngine.autoAcceptEnabled
+                                refreshPill()
+                                onUserInteractionCallback?.invoke(if (RouteStackEngine.autoAcceptEnabled) "Auto-Accept enabled" else "Co-Pilot mode")
+                            }
                         } else if (RouteStackEngine.activeWaypoints.isNotEmpty()) {
                             val msg = RouteStackEngine.completeNextStop()
                             refreshPill()
@@ -2850,9 +2966,9 @@ object StackrOverlayManager {
                 title.text = String.format(Locale.US, "$%.2f • %d ORD", RouteStackEngine.totalLockedPayout(), RouteStackEngine.activeOrderCount())
                 sub.text = "Next: ${nextStop.label}"
             } else {
-                val autoOn = RouteStackEngine.autoAcceptEnabled
+                val autoOn = RouteStackEngine.autoAcceptEnabled && !BuildConfig.PLAY_ADVISORY_ONLY
                 dot.setTextColor(if (autoOn) 0xFF19C37D.toInt() else 0xFFFFCC4D.toInt())
-                title.text = if (autoOn) "STACKR • AUTO" else "STACKR • PILOT"
+                title.text = if (BuildConfig.PLAY_ADVISORY_ONLY) "STACKR • ADVISORY" else if (autoOn) "STACKR • AUTO" else "STACKR • PILOT"
                 sub.text = if (RouteStackEngine.isGuardActive()) String.format(Locale.US, "RATE GUARD $%.2f/m • $%.0f/h", RouteStackEngine.effectiveAnchorMinPerMile(), RouteStackEngine.effectiveAnchorMinPerHour()) else String.format(Locale.US, "$%.2f/m • $%.0f/h", RouteStackEngine.anchorMinPerMile, RouteStackEngine.anchorMinPerHour)
             }
             // v2.3.6 (pill fix, Nov 19): if there is ever no
@@ -2924,6 +3040,7 @@ object StackrOverlayManager {
                 guardBadgeView.visibility = View.GONE
             }
             flashReason.text = result.reason
+            flashHint.text = if (BuildConfig.PLAY_ADVISORY_ONLY) "Accept or skip in the delivery app" else "Tap card to ACCEPT • Hold card to SKIP"
             // v2.3.3 (fix 6): show the drop-off area on the alert.
             val nextStopLine = result.optimizedStops.firstOrNull()?.let { "Next: $it" } ?: ""
             val dropoffLine = if (result.dropoffArea.isNotBlank()) "Drop-off ${result.dropoffArea}" else ""
@@ -2984,7 +3101,7 @@ object StackrOverlayManager {
             // decline with no way back.
             var acceptAction: (() -> Unit)? = null
             var skipAction: (() -> Unit)? = null
-            if (isStack && result.autoAccept && onConfirmAutoAccept != null) {
+            if (!BuildConfig.PLAY_ADVISORY_ONLY && isStack && result.autoAccept && onConfirmAutoAccept != null) {
                 flashActionRow.visibility = View.VISIBLE
                 var cancelled = false
                 var secondsLeft = autoAcceptCountdownSecs
@@ -3038,7 +3155,10 @@ object StackrOverlayManager {
             } else if (isStack) {
                 flashActionRow.visibility = View.GONE
                 acceptAction = {
-                    if (onPillTapAccept != null) {
+                    if (BuildConfig.PLAY_ADVISORY_ONLY) {
+                        flashReason.text = "Accept this offer in the delivery app"
+                        scheduleCollapse(1400L)
+                    } else if (onPillTapAccept != null) {
                         onPillTapAccept.invoke()
                         flashReason.text = "✓ ACCEPTED & ROUTED"
                         scheduleCollapse(1400L)
@@ -3061,7 +3181,9 @@ object StackrOverlayManager {
                 scheduleCollapse(flashTimeoutMs)
             } else {
                 flashActionRow.visibility = View.GONE
-                acceptAction = if (onPillTapAccept != null) {
+                acceptAction = if (BuildConfig.PLAY_ADVISORY_ONLY) {
+                    { scheduleCollapse(1400L) }
+                } else if (onPillTapAccept != null) {
                     {
                         onPillTapAccept.invoke()
                         scheduleCollapse(1400L)
@@ -3210,11 +3332,17 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
             StackrEvents.postLog(msg)
             onStateUpdated?.invoke()
         }
+        if (BuildConfig.PLAY_ADVISORY_ONLY) RouteStackEngine.autoAcceptEnabled = false
         RouteStackEngine.onRouteActiveChanged = { active ->
-            // v2.3.6: respect the Location toggle — if the
-            // driver turned location off in Settings, a route
-            // going active must not restart mileage tracking.
-            if (active && LocationFlow.isToggleOn(this)) MileageService.start(this) else MileageService.stop(this)
+            // MileageService is a location foreground service and
+            // must be started from a visible Activity. Starting it
+            // here (AccessibilityService / background) can throw
+            // ForegroundServiceStartNotAllowedException on Android
+            // 12+. Activities start it while STACKR is on screen;
+            // if a route becomes active later, try start and
+            // surface a blocked start instead of swallowing it.
+            if (active && LocationFlow.isToggleOn(this)) MileageService.start(this)
+            else if (!active) MileageService.stop(this)
         }
         RouteStackEngine.onMileageChanged = { onStateUpdated?.invoke() }
         // v2.3.3 (fix 4): after any stop advance (manual, arrival
@@ -3291,7 +3419,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
         val uberOfferGate = isUber && offerText.contains("$") && uberPayoutPattern.containsMatchIn(offerText)
         val offerGate = (hasAcceptButton && offerText.contains("$")) || uberOfferGate
 
-        if (isUber && !offerGate && (now - lastUberDiagTimeMs) > 10_000L && fullText.isNotEmpty()) {
+        if (BuildConfig.DEBUG && isUber && !offerGate && (now - lastUberDiagTimeMs) > 10_000L && fullText.isNotEmpty()) {
             lastUberDiagTimeMs = now
             StackrEvents.postLog("[UBER-DIAG] accept=" + hasAcceptButton + " dollar=" + fullText.contains("$") + " click=[" + clickableLabels.joinToString("|") + "] text=" + fullText.take(200))
         }
@@ -3318,7 +3446,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
             }
             RouteStackEngine.checkGuardTransition()
 
-            val executeAccept: (() -> Unit)? = if (result.verdict == "STACK" && result.autoAccept) {
+            val executeAccept: (() -> Unit)? = if (!BuildConfig.PLAY_ADVISORY_ONLY && result.verdict == "STACK" && result.autoAccept) {
                 {
                     val freshAcceptNode = findAcceptNodeInDeliveryWindows()
                     if (clickNodeOrParent(freshAcceptNode)) {
@@ -3333,16 +3461,13 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
                 }
             } else null
 
-            // v2.3.6: the pill tap accepts ANY floor-graded
+            // Sideload: the pill tap accepts ANY floor-graded
             // offer (ANCHOR or ON-CORRIDOR add-on), even a red
             // below-floor one — the driver's tap is the decision,
             // no floor gate on it. STACKR taps Accept in the host
-            // app itself, then commits the staged candidate —
-            // the 12s "I ACCEPTED IT" race is gone. Gate SKIPs
-            // (3-app limit, order limit, SLA, off corridor/area,
-            // off Flex route) have no staged candidate, so the
-            // tap does nothing for them.
-            val pillTapAccept: (() -> Unit)? = if (result.mode == "ANCHOR" || result.mode == "ON-CORRIDOR") {
+            // app itself, then commits the staged candidate.
+            // Play: advisory-only — never perform ACTION_CLICK.
+            val pillTapAccept: (() -> Unit)? = if (!BuildConfig.PLAY_ADVISORY_ONLY && (result.mode == "ANCHOR" || result.mode == "ON-CORRIDOR")) {
                 {
                     val freshAcceptNode = findAcceptNodeInDeliveryWindows()
                     if (clickNodeOrParent(freshAcceptNode)) {
@@ -3409,6 +3534,7 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
     }
 
     private fun clickNodeOrParent(node: AccessibilityNodeInfo?): Boolean {
+        if (BuildConfig.PLAY_ADVISORY_ONLY) return false
         var cur = node
         var depth = 0
         while (cur != null && depth < 5) {
@@ -3481,7 +3607,11 @@ class MileageService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .build()
-        startForeground(101, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(101, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } else {
+            startForeground(101, notification)
+        }
         fused = LocationServices.getFusedLocationProviderClient(this)
         // v2.3.1 PERF: 15s fixes instead of 5s. The engine ignores
         // moves under 10m and drops fixes under 0.006 mi anyway,
@@ -3517,7 +3647,17 @@ class MileageService : Service() {
                 val intent = Intent(context, MileageService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
                 else context.startService(intent)
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                val blocked = e.javaClass.name.contains("ForegroundServiceStartNotAllowedException")
+                val msg = if (blocked) {
+                    "Mileage tracking could not start from the background. Open STACKR to resume the visible mileage notification."
+                } else {
+                    "Mileage tracking failed to start (${e.javaClass.simpleName}). Open STACKR and turn Location on."
+                }
+                StackrEvents.postLog(msg)
+                RouteStackEngine.mileageAvailable = false
+                RouteStackEngine.mileageStatus = "mileage start blocked"
+            }
         }
         fun stop(context: Context) {
             try { context.stopService(Intent(context, MileageService::class.java)) } catch (_: Exception) {}
@@ -3561,9 +3701,11 @@ import android.content.pm.PackageManager
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.SeekBar
@@ -3574,6 +3716,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationServices
@@ -3637,12 +3782,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             refreshUi()
         }
     }
+    private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) StackrEvents.postLog("Notifications off — mileage tracking still works, but the ongoing notice may be hidden.")
+    }
     private val locationSettingsLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         locationSettingsPending = false
         if (result.resultCode == RESULT_OK) {
             LocationFlow.setToggleOn(this, true)
             requestGpsUpdates()
-            restartMileageServiceIfRouting()
+            startMileageServiceFromForeground()
             StackrEvents.postLog("Location on — mileage tracking.")
             setLocationSwitchChecked(true)
         } else {
@@ -3683,7 +3831,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
+        applyStackrWindowInsets()
+        requestNotificationPermissionIfNeeded()
         RouteStackEngine.loadAcceptanceCounts(this)
         RouteStackEngine.onAcceptanceCountsChanged = {
             RouteStackEngine.saveAcceptanceCounts(this)
@@ -3824,17 +3975,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // v2.3.6: Complete / BACK / Reset / Navigate / Pause
         // live on the Map screen now (MapActivity) — not here.
 
-        btnAccessibility.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("How STACKR uses Accessibility")
-                .setMessage("STACKR reads offer cards only in DoorDash, Grubhub, and Uber Eats, to grade pay per mile and per hour. If auto-accept is on, it taps Accept only on stacked add-on offers - your first order is never auto-accepted, and you get a 3-second cancel window. It does not read passwords, messages, or other apps.")
-                .setPositiveButton("I understand - continue") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
+        btnAccessibility.setOnClickListener { showAccessibilityDisclosure() }
         btnOverlayPerm.setOnClickListener { openOverlayPermissionSettings() }
 
         switchOverlay.isChecked = StackrOverlayManager.isOverlayEnabled
+        if (BuildConfig.PLAY_ADVISORY_ONLY) {
+            RouteStackEngine.autoAcceptEnabled = false
+            switchAutoAccept.visibility = View.GONE
+        }
         switchAutoAccept.isChecked = RouteStackEngine.autoAcceptEnabled
         switchWaze.isChecked = RouteStackEngine.autoLaunchWaze
         switchDeadhead.isChecked = RouteStackEngine.deadheadMode
@@ -3863,6 +4011,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         switchAutoAccept.setOnCheckedChangeListener { _, isChecked ->
+            if (BuildConfig.PLAY_ADVISORY_ONLY) {
+                RouteStackEngine.autoAcceptEnabled = false
+                return@setOnCheckedChangeListener
+            }
             RouteStackEngine.autoAcceptEnabled = isChecked
             StackrOverlayManager.refreshPill()
         }
@@ -3914,15 +4066,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         bindSlider(seekSlaBuffer, valSlaBuffer, "sla_buffer", 0.0, 15.0, 1.0, RouteStackEngine.slaSafetyBufferMins, { v -> "${v.toInt()} min" }, { v -> RouteStackEngine.slaSafetyBufferMins = v })
         bindSlider(seekGuardThreshold, valGuardThreshold, "guard_threshold", 0.0, 100.0, 1.0, RouteStackEngine.guardThresholdPct, { v -> "${v.toInt()}%" }, { v -> RouteStackEngine.guardThresholdPct = v })
 
-        btnAccessibility.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("How STACKR uses Accessibility")
-                .setMessage("STACKR reads offer cards only in DoorDash, Grubhub, and Uber Eats, to grade pay per mile and per hour. If auto-accept is on, it taps Accept only on stacked add-on offers - your first order is never auto-accepted, and you get a 3-second cancel window. It does not read passwords, messages, or other apps.")
-                .setPositiveButton("I understand - continue") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
+        btnAccessibility.setOnClickListener { showAccessibilityDisclosure() }
         btnOverlayPerm.setOnClickListener { openOverlayPermissionSettings() }
+
+        findViewById<TextView>(R.id.privacyPolicyLink).setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url))))
+        }
+        findViewById<TextView>(R.id.versionFooter).text =
+            if (BuildConfig.PLAY_ADVISORY_ONLY) "STACKR v2.4.0 • Play advisory • Local AI Ops"
+            else "STACKR v2.4.0 • Sideload • Local AI Ops"
 
         btnSimulatePing.setOnClickListener {
             // Optional manual test trigger for simulation
@@ -3942,7 +4094,46 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // v2.3.6: only auto-start GPS when the Location toggle
         // is on (it defaults on, so upgrades behave as before).
         if (LocationFlow.isToggleOn(this)) requestGpsUpdates()
+        startMileageServiceFromForeground()
         refreshUi()
+    }
+
+    private fun applyStackrWindowInsets() {
+        val root = findViewById<View>(R.id.rootScroll)
+        val base = (16 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(base + bars.left, base + bars.top, base + bars.right, base + bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun showAccessibilityDisclosure() {
+        val message = if (BuildConfig.PLAY_ADVISORY_ONLY) {
+            "STACKR uses Accessibility to read offer cards only in DoorDash, Grubhub, and Uber Eats so it can grade pay per mile and per hour on this device and show a floating HUD. This Play Store build never taps, accepts, or declines offers. Offer, mileage, and trip data stay on this phone and are never uploaded. It does not read passwords, messages, or other apps."
+        } else {
+            "STACKR reads offer cards only in DoorDash, Grubhub, and Uber Eats, to grade pay per mile and per hour. If auto-accept is on, it taps Accept only on stacked add-on offers - your first order is never auto-accepted, and you get a 3-second cancel window. Offer, mileage, and trip data stay on this phone. It does not read passwords, messages, or other apps."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("How STACKR uses Accessibility")
+            .setMessage(message)
+            .setPositiveButton("I understand - continue") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startMileageServiceFromForeground() {
+        if (LocationFlow.isToggleOn(this) && LocationFlow.isLocationReady(this)) {
+            MileageService.start(this)
+        }
     }
 
     private fun openOverlayPermissionSettings() {
@@ -3968,6 +4159,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // screen — MapActivity sets it to itself while open, and
         // coming back here must restore it.
         StackrAccessibilityService.onStateUpdated = { runOnUiThread { refreshUi() } }
+        startMileageServiceFromForeground()
         refreshUi()
     }
 
@@ -3977,13 +4169,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             RouteStackEngine.mileageAvailable = false
             RouteStackEngine.mileageStatus = "location off"
             return
-        }
-        // Background location keeps the mileage tracker fed while the
-        // driver is in Maps / the delivery apps. If denied, mileage
-        // shows "location off" and everything else still works.
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
-            ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 102)
         }
         // v2.3.6: keep the listener so the Location toggle can
         // stop updates again; drop any previous registration
@@ -4026,7 +4211,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .addOnSuccessListener {
                 LocationFlow.setToggleOn(this, true)
                 requestGpsUpdates()
-                restartMileageServiceIfRouting()
+                startMileageServiceFromForeground()
                 StackrEvents.postLog("Location on — mileage tracking.")
                 setLocationSwitchChecked(true)
                 refreshUi()
@@ -4056,10 +4241,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // MileageService only requests fixes in onCreate, so a
         // route already active needs a restart before the first
         // fix after location is enabled can arrive.
-        if (RouteStackEngine.isRouteActive) {
-            MileageService.stop(this)
-            MileageService.start(this)
-        }
+        startMileageServiceFromForeground()
     }
 
     private fun setLocationSwitchChecked(checked: Boolean) {
@@ -4187,7 +4369,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // The overlay switch is skipped while a permission
         // request is in flight (overlayPermissionPending).
         if (!overlayPermissionPending && switchOverlay.isChecked != StackrOverlayManager.isOverlayEnabled) switchOverlay.isChecked = StackrOverlayManager.isOverlayEnabled
-        if (switchAutoAccept.isChecked != RouteStackEngine.autoAcceptEnabled) switchAutoAccept.isChecked = RouteStackEngine.autoAcceptEnabled
+        if (!BuildConfig.PLAY_ADVISORY_ONLY && switchAutoAccept.isChecked != RouteStackEngine.autoAcceptEnabled) switchAutoAccept.isChecked = RouteStackEngine.autoAcceptEnabled
         if (switchWaze.isChecked != RouteStackEngine.autoLaunchWaze) switchWaze.isChecked = RouteStackEngine.autoLaunchWaze
         if (switchDeadhead.isChecked != RouteStackEngine.deadheadMode) switchDeadhead.isChecked = RouteStackEngine.deadheadMode
         if (switchFinishHome.isChecked != RouteStackEngine.finishCloseToHome) switchFinishHome.isChecked = RouteStackEngine.finishCloseToHome
@@ -4218,6 +4400,9 @@ import android.widget.TextView
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationServices
@@ -4262,7 +4447,7 @@ class MapActivity : AppCompatActivity() {
         locationSettingsPending = false
         if (result.resultCode == RESULT_OK) {
             LocationFlow.setToggleOn(this, true)
-            restartMileageServiceIfRouting()
+            startMileageServiceFromForeground()
             StackrEvents.postLog("Location on — mileage tracking.")
         } else {
             LocationFlow.setToggleOn(this, false)
@@ -4273,7 +4458,9 @@ class MapActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_map)
+        applyStackrWindowInsets()
         val navPrefs = getSharedPreferences("stackr_nav", MODE_PRIVATE)
 
         routeSummaryText = findViewById(R.id.routeSummaryText)
@@ -4349,6 +4536,7 @@ class MapActivity : AppCompatActivity() {
             StackrEvents.log.collect { msg -> lastEventText.text = msg }
         }
 
+        startMileageServiceFromForeground()
         refreshUi()
     }
 
@@ -4357,7 +4545,25 @@ class MapActivity : AppCompatActivity() {
         // v2.3.6: re-point the service's state callback at this
         // screen — MainActivity sets it to itself while open.
         StackrAccessibilityService.onStateUpdated = { runOnUiThread { refreshUi() } }
+        startMileageServiceFromForeground()
         refreshUi()
+    }
+
+    private fun applyStackrWindowInsets() {
+        val root = findViewById<View>(R.id.rootScroll)
+        val base = (16 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(base + bars.left, base + bars.top, base + bars.right, base + bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun startMileageServiceFromForeground() {
+        if (LocationFlow.isToggleOn(this) && LocationFlow.isLocationReady(this)) {
+            MileageService.start(this)
+        }
     }
 
     // v2.3.6: the same location-enable flow as the Settings
@@ -4377,7 +4583,7 @@ class MapActivity : AppCompatActivity() {
             .checkLocationSettings(LocationFlow.buildSettingsRequest())
             .addOnSuccessListener {
                 LocationFlow.setToggleOn(this, true)
-                restartMileageServiceIfRouting()
+                startMileageServiceFromForeground()
                 StackrEvents.postLog("Location on — mileage tracking.")
                 refreshUi()
             }
@@ -4401,17 +4607,15 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun restartMileageServiceIfRouting() {
-        // MileageService only requests fixes in onCreate, so a
-        // route already active needs a restart before the first
-        // fix after location is enabled can arrive.
-        if (RouteStackEngine.isRouteActive) {
-            MileageService.stop(this)
-            MileageService.start(this)
-        }
+        startMileageServiceFromForeground()
     }
 
     private fun refreshUi() {
         routeSummaryText.text = String.format(Locale.US, "Active Orders: %d • Apps: %s • Locked Corridor Pay: $%.2f", RouteStackEngine.activeOrderCount(), RouteStackEngine.routePlatforms().joinToString("+").ifEmpty { "—" }, RouteStackEngine.totalLockedPayout())
+        findViewById<TextView>(R.id.mapOfferHint).text = if (BuildConfig.PLAY_ADVISORY_ONLY)
+            "Tap NAVIGATE to open the route in Google Maps. Offers appear as a HUD grade — accept or skip in the delivery app."
+        else
+            "Tap NAVIGATE to open the route in Google Maps. Offers appear as a pill over the map — tap it to accept, hold it to skip."
         mileageText.text = RouteStackEngine.mileageSummaryText()
         // v2.3.6: the banner shows whenever mileage is paused
         // because location is off (permission missing or system
@@ -9206,4 +9410,4 @@ for path, b64 in icons.items():
     # would raise SameFileError).
     if path.endswith("/ic_launcher.png"):
         shutil.copy(path, path.replace("ic_launcher.png", "ic_launcher_round.png"))
-print("Successfully generated all 22 STACKR project files + launcher icons.")
+print("Successfully generated STACKR project files + launcher icons.")
