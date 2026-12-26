@@ -36,4 +36,4 @@ CI builds debug APKs on pull requests (no signing secrets required) and, on `mai
 
 ## Version
 
-`versionCode` 16 · `versionName` 2.4.0 · `targetSdk` 36
+`versionCode` 17 · `versionName` 2.4.1-uber-fix · `targetSdk` 36

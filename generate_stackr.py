@@ -16,6 +16,7 @@ dirs = [
     "app/src/play/res/xml",
     "app/src/sideload/res/values",
     "app/src/sideload/res/xml",
+    "app/src/test/java/com/builttoearn/stackr",
 ]
 for d in dirs:
    os.makedirs(d, exist_ok=True)
@@ -64,8 +65,8 @@ android {
         applicationId = "com.builttoearn.stackr"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.4.0"
+        versionCode = 17
+        versionName = "2.4.1-uber-fix"
     }
 
     flavorDimensions += "distribution"
@@ -129,6 +130,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
 }
 '''
 
@@ -218,7 +220,7 @@ files["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf
 
 files["app/src/main/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
     android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
     android:accessibilityFeedbackType="feedbackSpoken"
@@ -229,7 +231,7 @@ files["app/src/main/res/xml/accessibility_service_config.xml"] = '''<?xml versio
 
 files["app/src/play/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
     android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
     android:accessibilityFeedbackType="feedbackSpoken"
@@ -240,7 +242,7 @@ files["app/src/play/res/xml/accessibility_service_config.xml"] = '''<?xml versio
 
 files["app/src/sideload/res/xml/accessibility_service_config.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
     android:packageNames="com.doordash.driverapp,com.grubhub.driver,com.ubercab.driver"
     android:accessibilityFeedbackType="feedbackSpoken"
@@ -1154,7 +1156,7 @@ files["app/src/main/res/layout/activity_main.xml"] = '''<?xml version="1.0" enco
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center"
-            android:text="STACKR v2.4.0 • Local AI Ops"
+            android:text="STACKR v2.4.1-uber-fix • Local AI Ops"
             android:textColor="#7A8AA5"
             android:textSize="11sp" />
     </LinearLayout>
@@ -2277,7 +2279,7 @@ object RouteStackEngine {
         // v2.3 PAUSE: while paused, live offers are not evaluated
         // at all — no flash, no verdict, no accept/decline record.
         if (isPaused) return null
-        val clean = rawText.replace("\\s+".toRegex(), " ").trim()
+        val clean = OfferScreenParser.stripItemPrices(rawText).replace("\\s+".toRegex(), " ").trim()
         val lower = clean.lowercase(Locale.US)
         val platform = when {
             packageName.contains("doordash") || lower.contains("dasher") -> "DoorDash"
@@ -2285,14 +2287,11 @@ object RouteStackEngine {
             packageName.contains("uber") -> "UberEats"
             else -> "Delivery"
         }
-        val payMatch = Regex("""\$\s*(\d+(?:\.\d{1,2})?)""").find(clean) ?: return null
-        val payout = payMatch.groupValues[1].toDoubleOrNull() ?: return null
+        val payout = OfferScreenParser.parsePayout(clean) ?: return null
         if (payout <= 0.0) return null
 
-        val miMatch = Regex("""(\d+(?:\.\d+)?)\s*(?:mi|miles?)\b""").find(lower)
-        val standaloneMiles = miMatch?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
-        val minMatch = Regex("""(\d+)\s*(?:min|mins|minutes?)\b""").find(lower)
-        val standaloneMins = minMatch?.groupValues?.get(1)?.toDoubleOrNull()
+        val standaloneMiles = OfferScreenParser.parseMiles(clean)
+        val standaloneMins = OfferScreenParser.parseMinutes(clean)
             ?: if (standaloneMiles > 0) (standaloneMiles / fallbackAvgMph) * 60.0 else 0.0
 
         val matchedZones = columbusZones.keys.filter { lower.contains(it) }
@@ -3292,11 +3291,168 @@ object StackrOverlayManager {
 }
 '''
 
+files["app/src/main/java/com/builttoearn/stackr/OfferScreenParser.kt"] = r'''package com.builttoearn.stackr
+
+// v2.4.1: Uber offer cards put payout, minutes, and miles in any
+// order, sometimes with a long "Guaranteed (incl. tips)" gap, and
+// sometimes spell out "minutes". The gate is therefore order- and
+// distance-independent after menu item prices are stripped.
+object OfferScreenParser {
+    private val itemPricePattern = Regex("""\$\s*\d+(?:\.\d{1,2})?\s*(?:ea|each)\b""", RegexOption.IGNORE_CASE)
+    private val payoutPattern = Regex("""\$\s*\d+(?:\.\d{1,2})?""")
+    private val payoutCapturePattern = Regex("""\$\s*(\d+(?:\.\d{1,2})?)""")
+    private val timeOrDistancePattern = Regex("""\b\d+(?:\.\d+)?\s*(?:min|mins|minute|minutes|mi|miles?)\b""", RegexOption.IGNORE_CASE)
+    private val milesPattern = Regex("""(\d+(?:\.\d+)?)\s*(?:mi|miles?)\b""", RegexOption.IGNORE_CASE)
+    private val minutesPattern = Regex("""(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)\b""", RegexOption.IGNORE_CASE)
+
+    fun stripItemPrices(text: String): String = itemPricePattern.replace(text, " ")
+
+    fun isUberPackage(packageName: String): Boolean =
+        packageName == "com.ubercab.driver" || packageName.contains("uber")
+
+    fun looksLikeOffer(packageName: String, rawText: String, hasAcceptButton: Boolean): Boolean {
+        val isUber = isUberPackage(packageName)
+        val offerText = if (isUber) stripItemPrices(rawText) else rawText
+        val hasPayout = payoutPattern.containsMatchIn(offerText)
+        if (hasAcceptButton && hasPayout) return true
+        if (!isUber) return false
+        return hasPayout && timeOrDistancePattern.containsMatchIn(offerText)
+    }
+
+    fun parsePayout(rawText: String): Double? {
+        val clean = stripItemPrices(rawText).replace("\\s+".toRegex(), " ").trim()
+        return payoutCapturePattern.find(clean)?.groupValues?.get(1)?.toDoubleOrNull()
+    }
+
+    fun parseMiles(rawText: String): Double {
+        val lower = stripItemPrices(rawText).lowercase()
+        return milesPattern.find(lower)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+    }
+
+    fun parseMinutes(rawText: String): Double? {
+        val lower = stripItemPrices(rawText).lowercase()
+        return minutesPattern.find(lower)?.groupValues?.get(1)?.toDoubleOrNull()
+    }
+}
+'''
+
+files["app/src/test/java/com/builttoearn/stackr/OfferScreenParserTest.kt"] = r'''package com.builttoearn.stackr
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OfferScreenParserTest {
+    @Test
+    fun uberOffer_timeAndMilesBeforePayout_passes() {
+        assertTrue(
+            OfferScreenParser.looksLikeOffer(
+                "com.ubercab.driver",
+                "25 min (6.3 mi) total $8.42",
+                hasAcceptButton = false
+            )
+        )
+    }
+
+    @Test
+    fun uberOffer_guaranteedInclTipsGap_passes() {
+        assertTrue(
+            OfferScreenParser.looksLikeOffer(
+                "com.ubercab.driver",
+                "$8.42 Guaranteed (incl. tips) 25 min (6.3 mi) total",
+                hasAcceptButton = false
+            )
+        )
+    }
+
+    @Test
+    fun uberOffer_minutesWord_passes() {
+        assertTrue(
+            OfferScreenParser.looksLikeOffer(
+                "com.ubercab.driver",
+                "$8.42 25 minutes total",
+                hasAcceptButton = false
+            )
+        )
+    }
+
+    @Test
+    fun doorDashOffer_stillPasses() {
+        assertTrue(
+            OfferScreenParser.looksLikeOffer(
+                "com.doordash.driverapp",
+                "Accept $7.25 Guaranteed 3.1 mi 14 min",
+                hasAcceptButton = true
+            )
+        )
+    }
+
+    @Test
+    fun grubhubOffer_stillPasses() {
+        assertTrue(
+            OfferScreenParser.looksLikeOffer(
+                "com.grubhub.driver",
+                "Accept $9.10 4.0 miles 18 mins",
+                hasAcceptButton = true
+            )
+        )
+    }
+
+    @Test
+    fun uberEarningsScreen_withoutTimeOrMiles_doesNotTrigger() {
+        assertFalse(
+            OfferScreenParser.looksLikeOffer(
+                "com.ubercab.driver",
+                "Today's earnings $42.18 See details",
+                hasAcceptButton = false
+            )
+        )
+    }
+
+    @Test
+    fun uberMapScreen_withoutPayoutAndTripMetrics_doesNotTrigger() {
+        assertFalse(
+            OfferScreenParser.looksLikeOffer(
+                "com.ubercab.driver",
+                "You're online Go Offline 12 min remaining",
+                hasAcceptButton = false
+            )
+        )
+    }
+
+    @Test
+    fun uberItemPriceOnly_doesNotTrigger() {
+        assertFalse(
+            OfferScreenParser.looksLikeOffer(
+                "com.ubercab.driver",
+                "Burger Combo $3.99 ea 25 min",
+                hasAcceptButton = false
+            )
+        )
+    }
+
+    @Test
+    fun parsePayout_stripsEachItemPrices() {
+        assertEquals(8.42, OfferScreenParser.parsePayout("Burger $3.99 ea $8.42 25 minutes")!!, 0.001)
+    }
+
+    @Test
+    fun parseMinutes_acceptsMinuteAndMinutes() {
+        assertEquals(25.0, OfferScreenParser.parseMinutes("$8.42 25 minutes total")!!, 0.001)
+        assertEquals(18.0, OfferScreenParser.parseMinutes("$7.25 18 minute trip")!!, 0.001)
+        assertEquals(14.0, OfferScreenParser.parseMinutes("$7.25 14 min")!!, 0.001)
+    }
+}
+'''
+
 files["app/src/main/java/com/builttoearn/stackr/StackrAccessibilityService.kt"] = r'''package com.builttoearn.stackr
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -3313,6 +3469,11 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
     private var lastDeclineKey = ""
     private var lastCompletionTimeMs = 0L
     private var lastUberDiagTimeMs = 0L
+    private val scanHandler = Handler(Looper.getMainLooper())
+    private var trailingScanRunnable: Runnable? = null
+    private var trailingScanPackage: String? = null
+    private var lastScanUsedFallback = false
+    private var lastScanWindowPackages: List<String> = emptyList()
 
     companion object {
         var isRunning = false
@@ -3368,21 +3529,63 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: return
+        if (event == null) return
+        val pkg = event.packageName?.toString().orEmpty()
+        val windowsChanged = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         // v2.3.1 PERF: the OS config already limits this service
         // to the three driver apps — check again here so a stray
-        // event can never trigger a tree walk.
-        if (pkg != "com.doordash.driverapp" && pkg != "com.grubhub.driver" && pkg != "com.ubercab.driver") return
+        // event can never trigger a tree walk. TYPE_WINDOWS_CHANGED
+        // can arrive with a blank package when an Uber offer overlay
+        // opens, so those events still scan delivery windows.
+        if (!windowsChanged && !isDeliveryPackage(pkg)) return
         // v2.3.1 PERF: throttle the tree walk to once per 500ms.
         // typeWindowContentChanged fires dozens of times a second
         // (map pans, timers, animations) and every event used to
-        // walk the whole UI tree. Offer screens sit for seconds,
-        // so 500ms loses nothing.
+        // walk the whole UI tree. A trailing rescan covers the
+        // dropped event so a fast-rendering Uber card is still read
+        // after it finishes drawing.
         val now = System.currentTimeMillis()
-        if (now - lastTraverseTimeMs < 500L) return
+        val elapsed = now - lastTraverseTimeMs
+        if (elapsed < 500L) {
+            scheduleTrailingScan(pkg, 500L - elapsed)
+            return
+        }
+        cancelTrailingScan()
+        scanOfferWindows(pkg)
+    }
+
+    private fun isDeliveryPackage(pkg: String): Boolean =
+        pkg == "com.doordash.driverapp" || pkg == "com.grubhub.driver" || pkg == "com.ubercab.driver"
+
+    private fun scheduleTrailingScan(pkg: String, delayMs: Long) {
+        if (isDeliveryPackage(pkg) || trailingScanPackage.isNullOrEmpty()) {
+            trailingScanPackage = pkg
+        }
+        if (trailingScanRunnable != null) return
+        val runnable = Runnable {
+            trailingScanRunnable = null
+            val scanPkg = trailingScanPackage.orEmpty()
+            trailingScanPackage = null
+            scanOfferWindows(scanPkg)
+        }
+        trailingScanRunnable = runnable
+        scanHandler.postDelayed(runnable, delayMs.coerceAtLeast(1L))
+    }
+
+    private fun cancelTrailingScan() {
+        trailingScanRunnable?.let { scanHandler.removeCallbacks(it) }
+        trailingScanRunnable = null
+        trailingScanPackage = null
+    }
+
+    private fun scanOfferWindows(eventPkg: String) {
+        val now = System.currentTimeMillis()
         lastTraverseTimeMs = now
         val roots = deliveryWindowRoots()
-        if (roots.isEmpty()) return
+        if (roots.isEmpty()) {
+            maybeLogUberDiag(eventPkg, hasAcceptButton = false, fullText = "", clickableLabels = emptyList(), now = now)
+            return
+        }
         val collectedText = StringBuilder()
         val clickableLabels = mutableListOf<String>()
         var hasAcceptButton = false
@@ -3408,21 +3611,19 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
 
         roots.forEach { traverse(it) }
         val fullText = collectedText.toString().trim()
-        // v2.3.10: Dec 16 UBER-DIAG proved Uber exposes window text
-        // with NO accept/match node, so the old accept+dollar gate
-        // never graded Uber. Uber gets its own gate: a payout amount
-        // sitting next to minutes/miles. Menu item prices are stripped
-        // first so a combo meal is never graded as the payout.
-        val isUber = pkg == "com.ubercab.driver"
-        val offerText = if (isUber) Regex("\\$\\s*\\d+(?:\\.\\d{1,2})?\\s*(?:ea|each)\\b").replace(fullText, " ") else fullText
-        val uberPayoutPattern = Regex("\\$\\s*\\d+(?:\\.\\d{1,2})?\\b[^$]{0,24}?\\b\\d+(?:\\.\\d+)?\\s*(?:min|mins|mi|miles?)\\b", RegexOption.IGNORE_CASE)
-        val uberOfferGate = isUber && offerText.contains("$") && uberPayoutPattern.containsMatchIn(offerText)
-        val offerGate = (hasAcceptButton && offerText.contains("$")) || uberOfferGate
-
-        if (BuildConfig.DEBUG && isUber && !offerGate && (now - lastUberDiagTimeMs) > 10_000L && fullText.isNotEmpty()) {
-            lastUberDiagTimeMs = now
-            StackrEvents.postLog("[UBER-DIAG] accept=" + hasAcceptButton + " dollar=" + fullText.contains("$") + " click=[" + clickableLabels.joinToString("|") + "] text=" + fullText.take(200))
+        val windowPkgs = roots.mapNotNull { it.packageName?.toString() }.distinct()
+        val pkg = when {
+            isDeliveryPackage(eventPkg) -> eventPkg
+            windowPkgs.contains("com.ubercab.driver") -> "com.ubercab.driver"
+            else -> windowPkgs.firstOrNull().orEmpty()
         }
+        if (pkg.isEmpty()) return
+        // v2.4.1: Uber offer cards are gated on payout + time/miles
+        // anywhere in the stripped text, independent of order or gap.
+        val offerText = if (OfferScreenParser.isUberPackage(pkg)) OfferScreenParser.stripItemPrices(fullText) else fullText
+        val offerGate = OfferScreenParser.looksLikeOffer(pkg, fullText, hasAcceptButton)
+
+        maybeLogUberDiag(pkg, hasAcceptButton, fullText, clickableLabels, now, offerGate)
         if (offerGate && !RouteStackEngine.isPaused) {
             val hash = offerText.hashCode()
             if (hash == lastEvaluatedHash && (now - lastEvaluatedTimeMs) < 12_000L) return
@@ -3500,16 +3701,56 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
         }
     }
 
+    private fun maybeLogUberDiag(
+        pkg: String,
+        hasAcceptButton: Boolean,
+        fullText: String,
+        clickableLabels: List<String>,
+        now: Long,
+        offerGate: Boolean = false
+    ) {
+        val isUber = pkg == "com.ubercab.driver" || lastScanWindowPackages.contains("com.ubercab.driver")
+        // Sideload keeps [UBER-DIAG] on release builds so a live
+        // missed offer still leaves the raw window text in the
+        // in-app log. Play stays off for store policy.
+        if (BuildConfig.PLAY_ADVISORY_ONLY || !isUber || offerGate) return
+        if ((now - lastUberDiagTimeMs) <= 10_000L) return
+        lastUberDiagTimeMs = now
+        StackrEvents.postLog(
+            "[UBER-DIAG] accept=" + hasAcceptButton +
+                " dollar=" + fullText.contains("$") +
+                " windows=[" + lastScanWindowPackages.joinToString("|") + "]" +
+                " fallback=" + lastScanUsedFallback +
+                " click=[" + clickableLabels.joinToString("|") + "]" +
+                " text=" + fullText.take(200)
+        )
+    }
+
     private fun deliveryWindowRoots(): List<AccessibilityNodeInfo> {
         val pkgs = setOf("com.doordash.driverapp", "com.grubhub.driver", "com.ubercab.driver")
         val roots = mutableListOf<AccessibilityNodeInfo>()
+        val seenPkgs = mutableListOf<String>()
+        lastScanUsedFallback = false
         try {
             for (w in windows) {
                 val r = w.root ?: continue
-                if (r.packageName?.toString() in pkgs) roots.add(r)
+                val windowPkg = r.packageName?.toString()
+                if (!windowPkg.isNullOrEmpty()) seenPkgs.add(windowPkg)
+                if (windowPkg in pkgs) roots.add(r)
             }
         } catch (_: Exception) {}
-        if (roots.isEmpty()) rootInActiveWindow?.let { roots.add(it) }
+        lastScanWindowPackages = seenPkgs.distinct()
+        if (roots.isEmpty()) {
+            val active = rootInActiveWindow
+            val activePkg = active?.packageName?.toString()
+            if (active != null && activePkg in pkgs) {
+                roots.add(active)
+                lastScanUsedFallback = true
+                if (!activePkg.isNullOrEmpty() && activePkg !in lastScanWindowPackages) {
+                    lastScanWindowPackages = lastScanWindowPackages + activePkg
+                }
+            }
+        }
         return roots
     }
 
@@ -3557,7 +3798,12 @@ class StackrAccessibilityService : AccessibilityService(), TextToSpeech.OnInitLi
     }
 
     override fun onInterrupt() { isRunning = false }
+    override fun onUnbind(intent: Intent?): Boolean {
+        cancelTrailingScan()
+        return super.onUnbind(intent)
+    }
     override fun onDestroy() {
+        cancelTrailingScan()
         isRunning = false
         StackrOverlayManager.hide()
         tts?.shutdown()
@@ -4073,8 +4319,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url))))
         }
         findViewById<TextView>(R.id.versionFooter).text =
-            if (BuildConfig.PLAY_ADVISORY_ONLY) "STACKR v2.4.0 • Play advisory • Local AI Ops"
-            else "STACKR v2.4.0 • Sideload • Local AI Ops"
+            if (BuildConfig.PLAY_ADVISORY_ONLY) "STACKR v2.4.1-uber-fix • Play advisory • Local AI Ops"
+            else "STACKR v2.4.1-uber-fix • Sideload • Local AI Ops"
 
         btnSimulatePing.setOnClickListener {
             // Optional manual test trigger for simulation
