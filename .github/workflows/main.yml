@@ -40,9 +40,9 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Build debug flavors for pull requests
+      - name: Run unit tests and build debug flavors for pull requests
         if: github.event_name == 'pull_request'
-        run: gradle assemblePlayDebug assembleSideloadDebug --no-daemon --stacktrace
+        run: gradle testSideloadDebugUnitTest testPlayDebugUnitTest assemblePlayDebug assembleSideloadDebug --no-daemon --stacktrace
 
       - name: Upload Play debug APK
         if: github.event_name == 'pull_request'
@@ -75,7 +75,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle bundlePlayRelease assembleSideloadRelease --no-daemon --stacktrace
+        run: gradle testSideloadDebugUnitTest bundlePlayRelease assembleSideloadRelease --no-daemon --stacktrace
 
       - name: Upload Play Store App Bundle
         if: github.event_name != 'pull_request'
