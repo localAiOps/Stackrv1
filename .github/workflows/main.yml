@@ -42,7 +42,13 @@ jobs:
 
       - name: Run unit tests and build debug flavors for pull requests
         if: github.event_name == 'pull_request'
-        run: gradle testSideloadDebugUnitTest testPlayDebugUnitTest assemblePlayDebug assembleSideloadDebug --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            gradle testSideloadDebugUnitTest testPlayDebugUnitTest assemblePlayDebug assembleSideloadDebug --no-daemon --stacktrace && exit 0
+            echo "Gradle failed on attempt ${attempt}; retrying after Maven Central backoff."
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Upload Play debug APK
         if: github.event_name == 'pull_request'
@@ -75,7 +81,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle testSideloadDebugUnitTest bundlePlayRelease assembleSideloadRelease --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            gradle testSideloadDebugUnitTest bundlePlayRelease assembleSideloadRelease --no-daemon --stacktrace && exit 0
+            echo "Gradle failed on attempt ${attempt}; retrying after Maven Central backoff."
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Upload Play Store App Bundle
         if: github.event_name != 'pull_request'
